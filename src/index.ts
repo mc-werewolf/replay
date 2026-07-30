@@ -109,7 +109,8 @@ let runtimeEventsRegistered = false;
 router.init(properties);
 
 router.beforeEvents.startup.subscribe((ev) => {
-    ev.addonApi.register("werewolf-replay:openReplayForm", openReplayForm);
+    ev.addonApi.register("werewolf-replay:openReplayForm", openReplayFormLater);
+    ev.addonApi.register("werewolf-replay:replays", openReplayFormLater);
     ev.addonApi.register("werewolf-replay:list", listReplays);
     ev.addonApi.register("werewolf-replay:get", getReplay);
     ev.addonApi.register("werewolf-replay:delete", deleteReplay);
@@ -176,6 +177,14 @@ function scheduleSetupActionRegistrationRetry(attempt: number): void {
     router.runTimeout(() => {
         void registerGameManagerSetupAction(attempt + 1);
     }, REGISTER_SETUP_ACTION_RETRY_TICKS);
+}
+
+function openReplayFormLater(args: PlayerFormArgs): void {
+    router.runTimeout(() => {
+        openReplayForm(args).catch((err) => {
+            console.warn("[werewolf-replay] Failed to open replay form:", err);
+        });
+    }, 1);
 }
 
 function startRecording(state: GameStateLike): void {
