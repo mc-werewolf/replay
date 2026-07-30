@@ -1,0 +1,4 @@
+werewolf-replay.name=Werewolf Replay
+werewolf-replay.description=Records and replays Werewolf match timelines.
+werewolf-replay.setup.label=Replay
+werewolf-replay.setup.description=Record and play match replays.

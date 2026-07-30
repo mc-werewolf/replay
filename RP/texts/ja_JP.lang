@@ -1,0 +1,4 @@
+werewolf-replay.name=Werewolf Replay
+werewolf-replay.description=人狼の試合を記録して再生します。
+werewolf-replay.setup.label=リプレイ
+werewolf-replay.setup.description=試合リプレイの記録と再生を行います。
