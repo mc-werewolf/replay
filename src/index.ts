@@ -86,6 +86,13 @@ type DevToolsSessionSummary = {
     readonly players?: readonly DevToolsSimulatedPlayerSummary[];
 };
 
+type PublicServerSnapshot = {
+    readonly gameStatus?: unknown;
+    readonly connectedPlayers?: unknown;
+    readonly startedAtUnixMs?: unknown;
+    readonly endedAtUnixMs?: unknown;
+};
+
 type DevToolsSimulatedPlayerSummary = {
     readonly id?: unknown;
     readonly name?: unknown;
@@ -99,12 +106,14 @@ const MAX_FRAMES = 12_000;
 const REGISTER_SETUP_ACTION_RETRY_TICKS = 20;
 const REGISTER_SETUP_ACTION_MAX_ATTEMPTS = 20;
 const PLAYBACK_INTERVAL_TICKS = 1;
+const GAME_MANAGER_SNAPSHOT_POLL_TICKS = 20;
 
 let records: StoredReplay[] = [];
 let activeRecording: ActiveRecording | undefined;
 let activePlaybackRunId: number | undefined;
 let setupActionRegistered = false;
 let runtimeEventsRegistered = false;
+let gameManagerSnapshotMonitorRunId: number | undefined;
 
 router.init(properties);
 
@@ -128,6 +137,7 @@ router.afterEvents.addonActivate.subscribe(() => {
     });
     void registerGameManagerSetupAction();
     registerRuntimeEvents();
+    startGameManagerSnapshotMonitor();
 });
 
 function registerRuntimeEvents(): void {
@@ -181,10 +191,43 @@ function scheduleSetupActionRegistrationRetry(attempt: number): void {
 
 function openReplayFormLater(args: PlayerFormArgs): void {
     router.runTimeout(() => {
+        void syncRecordingWithGameManagerSnapshot();
         openReplayForm(args).catch((err) => {
             console.warn("[werewolf-replay] Failed to open replay form:", err);
         });
     }, 1);
+}
+
+function startGameManagerSnapshotMonitor(): void {
+    if (gameManagerSnapshotMonitorRunId !== undefined) return;
+    gameManagerSnapshotMonitorRunId = router.runInterval(() => {
+        void syncRecordingWithGameManagerSnapshot();
+    }, GAME_MANAGER_SNAPSHOT_POLL_TICKS);
+}
+
+async function syncRecordingWithGameManagerSnapshot(): Promise<void> {
+    let snapshot: PublicServerSnapshot | undefined;
+    try {
+        const result = await router.request<PublicServerSnapshot>(
+            "werewolf-gamemanager",
+            "werewolf:getPublicServerSnapshot",
+            undefined,
+            { timeout: 5 },
+        );
+        if (isCanceledResult(result)) return;
+        snapshot = result;
+    } catch {
+        return;
+    }
+
+    if (snapshot?.gameStatus === "running") {
+        if (!activeRecording) startRecordingFromWorldSnapshot(snapshot);
+        return;
+    }
+
+    if (activeRecording) {
+        stopRecording("gameManagerSnapshot", snapshot);
+    }
 }
 
 function startRecording(state: GameStateLike): void {
@@ -214,6 +257,36 @@ function startRecording(state: GameStateLike): void {
     };
     recordFrame();
     console.warn(`[werewolf-replay] Recording started: ${players.length} players`);
+}
+
+function startRecordingFromWorldSnapshot(snapshot: PublicServerSnapshot): void {
+    const startedAtUnixMs = typeof snapshot.startedAtUnixMs === "number" ? snapshot.startedAtUnixMs : Date.now();
+    const players = world.getPlayers().map((player) => ({
+        id: getPlayerId(player),
+        name: player.name,
+    }));
+    const playerIndexes = new Map(players.map((player, index) => [player.id, index]));
+
+    activeRecording = {
+        id: `${startedAtUnixMs}-${Math.floor(Math.random() * 1_000_000)}`,
+        startedAtTick: router.currentTick,
+        startedAtUnixMs,
+        players,
+        playerIndexes,
+        frames: [],
+        events: [{
+            t: 0,
+            type: "gameManagerSnapshot",
+            data: {
+                playerCount: players.length,
+                reason: "fallback-start",
+            },
+        }],
+        lastFrameKey: "",
+        runId: router.runInterval(recordFrame, SAMPLE_INTERVAL_TICKS),
+    };
+    recordFrame();
+    console.warn(`[werewolf-replay] Recording started from GameManager snapshot: ${players.length} players`);
 }
 
 function stopRecording(type: string, payload: unknown): void {
